@@ -20,7 +20,8 @@ module Legion
             # B5: system arrives as the folded member value (the dispatch
             # edge folded system-role messages); messages are system-free.
             # B18: max_tokens has one owner (RenderDefaults).
-            def converse_request(messages, model:, params:, tools:, tool_prefs:, system: nil, thinking: nil)
+            def converse_request(messages, model:, params:, tools:, tool_prefs:, system: nil,
+                                 system_segments: nil, thinking: nil)
               inference_config = {
                 temperature: params&.temperature,
                 max_tokens: RenderDefaults.max_tokens(params, target: :converse)
@@ -28,14 +29,20 @@ module Legion
               additional = bedrock_additional_fields(thinking, model: model_id(model)) || {}
               additional[:response_format] = params&.response_format if params&.response_format
 
-              {
+              request = {
                 model_id: self.class.inference_profile_id(model_id(model), geo_prefix: geo_prefix),
-                messages: format_messages(messages),
-                system: system_blocks(system),
+                messages: format_messages(messages, consolidate: false),
+                system: system_blocks(system, segments: system_segments),
                 inference_config: inference_config,
                 tool_config: format_tool_config(tools, tool_prefs),
                 additional_model_request_fields: additional.empty? ? nil : additional
               }.compact
+              Legion::Extensions::Llm::Bedrock::PromptCaching.apply(
+                payload: request, model: model_id(model), target: :converse,
+                enabled: cache_enabled?, exclude_messages: cache_control_prefix_tokens
+              )
+              request[:messages] = consolidate_adjacent_roles(request[:messages])
+              request
             end
 
             # B2: one shared thinking wire builder (ThinkingModes) — the
@@ -57,17 +64,18 @@ module Legion
               end
             end
 
-            # B21: the dead cache-control stub is deleted — Converse has no
-            # cache_control, and a policy that computes eligibility it never
-            # applies invites a half-applied "fix".
-            def format_messages(messages)
+            # Converse cache controls are native cachePoint blocks.
+            def format_messages(messages, consolidate: true)
               formatted = messages.filter_map do |message|
                 blocks = build_content_blocks(message)
                 next if blocks.empty?
 
+                Legion::Extensions::Llm::Bedrock::PromptCaching.project_control(
+                  blocks: blocks, control: message.cache_control, target: :converse
+                )
                 { role: bedrock_role(message.role), content: blocks }
               end
-              consolidate_adjacent_roles(formatted)
+              consolidate ? consolidate_adjacent_roles(formatted) : formatted
             end
 
             def tool_result_blocks(message)
@@ -81,10 +89,19 @@ module Legion
               }]
             end
 
-            def system_blocks(system)
-              return nil if system.to_s.empty?
+            def system_blocks(system, segments: nil)
+              return nil if segments.to_a.empty? && system.to_s.empty?
 
-              [{ text: system }]
+              if segments && !segments.empty?
+                segments.flat_map do |segment|
+                  rendered = [{ text: segment.fetch(:text) }]
+                  Legion::Extensions::Llm::Bedrock::PromptCaching.project_control(
+                    blocks: rendered, control: segment[:cache_control], target: :converse
+                  )
+                end
+              else
+                [{ text: system }]
+              end
             end
 
             def bedrock_role(role)
@@ -101,9 +118,7 @@ module Legion
             end
 
             def assistant_tool_use_blocks(message)
-              blocks = []
-              text = message.text.to_s
-              blocks << { text: text } if text && !text.strip.empty?
+              blocks = content_blocks(message.content)
 
               Array(message.tool_calls).each do |call|
                 blocks << {
@@ -123,11 +138,12 @@ module Legion
                 return [] if content.strip.empty?
 
                 [{ text: content }]
+
               when Canonical::ContentBlock
                 wire = content_block_wire(content)
-                wire ? [wire] : []
+                wire ? Array(wire) : []
               when ::Array
-                content.filter_map { |block| content_block_wire(block) }
+                content.flat_map { |block| Array(content_block_wire(block)) }
               else
                 text = content.to_s
                 return [] if text.strip.empty?
@@ -142,14 +158,17 @@ module Legion
             def content_block_wire(block)
               return nil unless block.is_a?(Canonical::ContentBlock)
 
-              if block.text?
-                text = block.text.to_s
-                return nil if text.strip.empty?
+              wire = if block.text?
+                       text = block.text.to_s
+                       return nil if text.strip.empty?
 
-                { text: text }
-              elsif block.type == :image
-                format_image_block(block)
-              end
+                       { text: text }
+                     elsif block.type == :image
+                       format_image_block(block)
+                     end
+              Legion::Extensions::Llm::Bedrock::PromptCaching.project_block_control(
+                block: wire, control: block.cache_control, target: :converse
+              )
             end
 
             def format_image_block(block)
@@ -181,9 +200,17 @@ module Legion
                   "tool_choice=#{tool_choice_label(tool_prefs)}"
               end
               {
-                tools: tools.values.map { |tool| tool_definition(tool) },
+                tools: tools.values.flat_map { |tool| tool_blocks(tool) },
                 tool_choice: tool_choice(tool_prefs)
               }.compact
+            end
+
+            def tool_blocks(tool)
+              blocks = [tool_definition(tool)]
+              control = tool.metadata[:cache_control] || tool.metadata['cache_control']
+              Legion::Extensions::Llm::Bedrock::PromptCaching.project_control(
+                blocks: blocks, control: control, target: :converse
+              )
             end
 
             # B3: canonical-in — the dispatch funnel (enforce_canonical_tools!)

@@ -31,7 +31,7 @@ module Legion
                 thinking: thinking_obj,
                 tool_calls: extract_tool_calls_from(content),
                 usage: parse_usage(usage_raw),
-                stop_reason: map_stop_reason(extract_stop_reason_from(message)),
+                stop_reason: map_stop_reason(read_from(wire, 'stop_reason', :stop_reason, 'stopReason', :stopReason)),
                 model: model,
                 routing: {},
                 metadata: {}
@@ -111,16 +111,6 @@ module Legion
               return input if input.is_a?(Hash)
 
               Legion::Extensions::Llm::Responses::ToolArguments.parse!(input)
-            end
-
-            def extract_stop_reason_from(message)
-              return nil unless message
-
-              read_from(message, 'stop_reason', :stop_reason)
-            rescue StandardError => e
-              handle_exception(e, level: :debug, handled: true,
-                                  operation: 'bedrock.translator.extract_stop_reason_from')
-              nil
             end
 
             def parse_invoke_model_response(wire, model)

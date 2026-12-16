@@ -28,14 +28,18 @@ module Legion
               tools = enforce_canonical_tools!(tools) || {}
               enforce_canonical_thinking!(thinking)
               enforce_model_allowed!(model_id(model))
-              system, messages = split_system_messages(messages)
+              system, system_segments, messages = split_system_messages(messages)
               log.info { "bedrock.provider.chat: model=#{model_id(model)} messages=#{messages.size}" }
 
               if ThinkingModes.invoke_model_target?(model_id: model_id(model), thinking: thinking, tools: tools)
-                return invoke_model_chat(messages:, model:, tools:, tool_prefs:, system:, thinking:, params:)
+                return invoke_model_chat(
+                  messages:, model:, tools:, tool_prefs:, system:, system_segments:, thinking:, params:
+                )
               end
 
-              request = converse_request(messages, model:, params:, tools:, tool_prefs:, system:, thinking:)
+              request = converse_request(
+                messages, model:, params:, tools:, tool_prefs:, system:, system_segments:, thinking:
+              )
               log_chat_request(request, model, tools, params, tool_prefs)
 
               start_time = Time.now
@@ -52,16 +56,20 @@ module Legion
               tools = enforce_canonical_tools!(tools) || {}
               enforce_canonical_thinking!(thinking)
               enforce_model_allowed!(model_id(model))
-              system, messages = split_system_messages(messages)
+              system, system_segments, messages = split_system_messages(messages)
               log.info do
                 "bedrock.provider.stream: model=#{model_id(model)} messages=#{messages.size} tools=#{tools.size}"
               end
 
               if ThinkingModes.invoke_model_target?(model_id: model_id(model), thinking: thinking, tools: tools)
-                return invoke_model_stream(messages:, model:, tools:, tool_prefs:, system:, thinking:, params:, &)
+                return invoke_model_stream(
+                  messages:, model:, tools:, tool_prefs:, system:, system_segments:, thinking:, params:, &
+                )
               end
 
-              request = converse_request(messages, model:, params:, tools:, tool_prefs:, system:, thinking:)
+              request = converse_request(
+                messages, model:, params:, tools:, tool_prefs:, system:, system_segments:, thinking:
+              )
               log.debug do
                 "bedrock.provider.stream: request prepared model=#{model_id(model)} tools=#{tools.size} " \
                   "tool_choice=#{tool_choice_label(tool_prefs)} param_keys=#{param_keys(params)}"
@@ -161,16 +169,41 @@ module Legion
             # folded value only and never re-source from messages.
             def split_system_messages(messages)
               system_parts = []
+              system_segments = []
               remaining = []
               messages.each do |message|
                 if message.role == :system
                   text = canonical_content_text(message.content, joiner: "\n")
-                  system_parts << text unless text.strip.empty?
+                  next if text.strip.empty?
+
+                  segments = system_message_segments(message: message)
+                  segments.first[:text] = "\n#{segments.first[:text]}" unless system_parts.empty?
+                  system_parts << text
+                  system_segments.concat(segments)
                 else
                   remaining << message
                 end
               end
-              [system_parts.empty? ? nil : system_parts.join("\n"), remaining]
+              system_segments = nil unless system_segments.any? { |segment| segment[:cache_control] }
+              [system_parts.empty? ? nil : system_parts.join("\n"), system_segments, remaining]
+            end
+
+            def system_message_segments(message:)
+              blocks = message.content.is_a?(Array) ? message.content : [message.content]
+              segments = []
+              text = +''
+              blocks.each_with_index do |block, index|
+                text << "\n" if index.positive?
+                text << canonical_content_text(block)
+                control = block.is_a?(Canonical::ContentBlock) ? block.cache_control : nil
+                next unless control
+
+                segments << { text: text, cache_control: control }
+                text = +''
+              end
+              segments << { text: text } unless text.empty?
+              segments.last[:cache_control] ||= message.cache_control if message.cache_control && !segments.empty?
+              segments
             end
 
             # B3: the thinking half of the dispatch boundary —

@@ -48,22 +48,8 @@ module Legion
 
               if obj.is_a?(Hash)
                 obj[key] || obj[key.to_s]
-              elsif obj.respond_to?(:key?) && obj.key?(key)
-                begin
-                  obj[key]
-                rescue NameError, NoMethodError => e
-                  handle_exception(e, level: :debug, handled: true,
-                                      operation: 'bedrock.translator.safe_key_read')
-                  nil
-                end
               elsif obj.respond_to?(key)
-                begin
-                  obj.public_send(key)
-                rescue NameError, NoMethodError => e
-                  handle_exception(e, level: :debug, handled: true,
-                                      operation: 'bedrock.translator.safe_key_read')
-                  nil
-                end
+                obj.public_send(key)
               end
             end
 
@@ -129,11 +115,13 @@ module Legion
 
             def build_usage_hash(usage_raw)
               details = safe_key_read(usage_raw, :output_tokens_details)
+              cache_write_tokens = safe_key_read(usage_raw, :cache_write_input_tokens)
+              cache_write_tokens ||= safe_key_read(usage_raw, :cache_creation_input_tokens)
               {
                 input_tokens: safe_key_read(usage_raw, :input_tokens),
                 output_tokens: safe_key_read(usage_raw, :output_tokens),
                 cache_read_tokens: safe_key_read(usage_raw, :cache_read_input_tokens),
-                cache_write_tokens: safe_key_read(usage_raw, :cache_creation_input_tokens),
+                cache_write_tokens: cache_write_tokens,
                 thinking_tokens: safe_key_read(details, :thinking_tokens) || safe_key_read(usage_raw, :thinking_tokens)
               }
             end

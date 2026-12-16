@@ -5,6 +5,8 @@ require 'legion/logging/helper'
 require 'legion/extensions/llm/canonical'
 require 'legion/extensions/llm/bedrock/thinking_modes'
 require 'legion/extensions/llm/bedrock/render_defaults'
+require 'legion/extensions/llm/bedrock/provider/prompt_caching'
+require 'legion/extensions/llm/bedrock/provider'
 require 'legion/extensions/llm/bedrock/translator/read_helpers'
 require 'legion/extensions/llm/bedrock/translator/request_rendering'
 require 'legion/extensions/llm/bedrock/translator/message_rendering'
@@ -46,9 +48,10 @@ module Legion
 
           MODEL_PREFIXED_FAMILIES = %w[anthropic. meta. mistral. cohere. ai21.].freeze
 
-          def initialize(region: nil, geo_prefix: nil)
+          def initialize(region: nil, geo_prefix: nil, cache_policy: nil)
             @region     = region
             @geo_prefix = geo_prefix
+            @cache_policy = cache_policy
           end
 
           def capabilities
@@ -58,7 +61,7 @@ module Legion
               thinking: :budget_tokens,
               streaming: true,
               tool_calls: true,
-              cache_control: false,
+              cache_control: true,
               stop_reasons: {
                 'end_turn' => :end_turn,
                 'tool_use' => :tool_use,
@@ -131,6 +134,10 @@ module Legion
           end
 
           private
+
+          def cache_policy
+            @cache_policy ||= Legion::Extensions::Llm::Bedrock::Provider.new(bedrock_region: @region || 'us-east-1')
+          end
 
           # B5: the system MEMBER is the single system source. System-role
           # messages are bridge residue that request construction folds into
