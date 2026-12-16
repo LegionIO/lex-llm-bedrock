@@ -50,7 +50,7 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
 
   def serialize_invoke(payload:)
     params = {
-      model_id: payload.fetch(:model_id, 'anthropic.claude-sonnet-4-20250514-v1:0'),
+      model_id: payload.fetch(:model_id, 'anthropic.claude-sonnet-4-6'),
       content_type: 'application/json', accept: 'application/json',
       body: Legion::JSON.dump(payload.except(:model_id))
     }
@@ -110,10 +110,10 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
     params = Legion::Extensions::Llm::Canonical::Params.build(max_tokens: 1024)
     chunks = []
     response = if stream
-                 provider.stream(messages: messages, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+                 provider.stream(messages: messages, model: 'anthropic.claude-sonnet-4-6',
                                  params: params) { |chunk| chunks << chunk }
                else
-                 provider.chat(messages: messages, model: 'anthropic.claude-sonnet-4-20250514-v1:0', params: params)
+                 provider.chat(messages: messages, model: 'anthropic.claude-sonnet-4-6', params: params)
                end
     expect(response.text).to eq('ok')
     expect(response.stop_reason).to eq(:end_turn)
@@ -199,7 +199,7 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
 
   it 'serializes Converse cachePoint blocks after tools, system, and stable history' do
     payload = request(
-      target: :converse, model: 'anthropic.claude-sonnet-4-20250514-v1:0', tools: { search: tool },
+      target: :converse, model: 'anthropic.claude-sonnet-4-6', tools: { search: tool },
       messages: [text_message, text_message(text: 'latest question')]
     )
     wire = serialize_converse(payload: payload)
@@ -216,7 +216,7 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
     messages = [text_message, text_message(text: 'latest question')]
     [false, true].each do |stream|
       payload = request(
-        target: :invoke_model, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+        target: :invoke_model, model: 'anthropic.claude-sonnet-4-6',
         messages: messages, stream: stream
       )
       wire = serialize_invoke(payload: payload)
@@ -231,11 +231,11 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
   it 'does not add automatic markers when disabled, unsupported, or below the minimum' do
     explicit = { type: 'ephemeral' }
     disabled = request(
-      target: :converse, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+      target: :converse, model: 'anthropic.claude-sonnet-4-6',
       messages: [text_message], cache_enabled: false
     )
     disabled_explicit = request(
-      target: :converse, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+      target: :converse, model: 'anthropic.claude-sonnet-4-6',
       messages: [text_message(cache_control: explicit)], tools: { search: explicit_tool },
       cache_enabled: false
     )
@@ -243,7 +243,7 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
       target: :converse, model: 'meta.llama3-2-11b-instruct-v1:0', messages: [text_message]
     )
     short = request(
-      target: :converse, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+      target: :converse, model: 'anthropic.claude-sonnet-4-6',
       system: 'short', messages: [text_message(text: 'question')]
     )
 
@@ -263,7 +263,7 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
     message = text_message(content: image)
     before = message.to_h
     payload = request(
-      target: :converse, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+      target: :converse, model: 'anthropic.claude-sonnet-4-6',
       messages: [message], tools: { search: explicit_tool }
     )
 
@@ -287,14 +287,25 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
 
     expect do
       request(
-        target: :invoke_model, model: 'anthropic.claude-sonnet-4-20250514-v1:0', messages: messages
+        target: :invoke_model, model: 'anthropic.claude-sonnet-4-6', messages: messages
       )
     end.to raise_error(ArgumentError, /at most four/)
   end
 
+  it 'does not auto-cache a retired Claude identifier' do
+    payload = request(
+      target: :converse, model: 'anthropic.claude-sonnet-4-20250514-v1:0',
+      messages: [text_message, text_message(text: 'latest question')]
+    )
+
+    expect(payload.fetch(:system)).to eq([{ text: long_text }])
+    expect(payload.fetch(:messages).flat_map { |message| message.fetch(:content) })
+      .to all(satisfy { |block| !block.key?(:cache_point) })
+  end
+
   %i[converse invoke_model].each do |target|
     it "preserves assistant block controls before tool calls through public #{target} dispatch" do
-      model = target == :converse ? 'amazon.nova-pro-v1:0' : 'anthropic.claude-sonnet-4-20250514-v1:0'
+      model = target == :converse ? 'amazon.nova-pro-v1:0' : 'anthropic.claude-sonnet-4-6'
       provider = described_class.new(bedrock_region: 'us-east-1', bedrock_stub_responses: true,
                                      llm_cache_enabled: true, model_whitelist: [model])
       sdk = provider.send(:runtime_client)

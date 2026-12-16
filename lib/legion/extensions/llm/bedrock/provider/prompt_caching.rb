@@ -14,7 +14,6 @@ module Legion
           # do not change a model's cache contract; opaque profile ARNs do.
           # https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
           MINIMUM_TOKENS = {
-            'anthropic.claude-sonnet-4-20250514-v1:0' => 1024,
             'anthropic.claude-sonnet-4-6' => 1024,
             'anthropic.claude-opus-4-5-20251101-v1:0' => 4096,
             'anthropic.claude-opus-4-6-v1' => 4096,

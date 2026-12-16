@@ -113,7 +113,7 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Provider do
       end
 
       context 'with the Anthropic InvokeModel dialect' do
-        let(:model) { 'anthropic.claude-sonnet-4-20250514-v1:0' }
+        let(:model) { 'anthropic.claude-sonnet-4-6' }
         let(:wire_usage) do
           { input_tokens: 41, output_tokens: 7, cache_creation_input_tokens: cache_write,
             cache_read_input_tokens: cache_read }.compact
