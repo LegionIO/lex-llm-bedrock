@@ -135,7 +135,32 @@ provider.embed(text: 'hello', model: 'amazon.titan-embed-text-v2:0')
 provider.count_tokens(messages: messages, model: model)
 ```
 
-`discover_offerings(live: false)` returns a small static catalog that is useful for routing defaults and unit tests. `discover_offerings(live: true)` calls Bedrock `ListFoundationModels` and maps the returned model summaries into `Legion::Extensions::Llm::Routing::ModelOffering` records.
+`discover_offerings` reads activated inventory snapshots. `Runners::Discovery.refresh` retrieves `ListFoundationModels` and publishes typed offering evidence through the shared discovery pipeline.
+
+### Public Titan embeddings
+
+The native provider implements Titan `InvokeModel`; the legacy `lex-bedrock`
+runner gem and removed `render_embedding_payload` probe are not this call path.
+After normal Legion startup and Bedrock discovery, use the governed facade:
+
+```ruby
+result = Legion::LLM.embed(
+  'Text to embed', provider: :bedrock,
+  model: 'amazon.titan-embed-text-v2:0', dimensions: 256
+)
+vector = result.fetch(:vector)
+```
+
+Discovery publishes V2's documented supported sizes: 256, 512, and 1024. This
+evidence is model-specific; it is not inferred for other Titan models.
+Explicit unsupported sizes are rejected before dispatch. Native requests contain
+`inputText` and optional `dimensions`; returned vectors and usage survive the
+public pipeline, which rejects dimensionally invalid provider responses.
+
+The public-facade regression uses the released `legion-llm` 0.16.x consumer in an
+isolated subprocess, with real startup, discovery, routing, dispatch, and metering.
+Only AWS HTTP responses are fixtures; it does not claim live AWS verification.
+See [AWS's Titan V2 limits and vector sizes](https://docs.aws.amazon.com/bedrock/latest/userguide/titan-embedding-models.html).
 
 ## Model Offerings
 

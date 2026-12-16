@@ -6,6 +6,7 @@
 - Preserve native Converse cache-write counts and response-level stop reasons. Both synchronous responses and terminal streaming chunks retain positive, zero, and absent cache counts; optional AWS SDK usage members no longer raise when absent. Anthropic InvokeModel cache-creation usage remains supported (#26).
 - Render native prompt-cache checkpoints for eligible Claude requests through both Converse and Anthropic InvokeModel. Share the provider cache policy with the canonical translator, preserve explicit cache boundaries, enforce the four-checkpoint limit, and leave unsupported or short prefixes uncached (#22).
 - Limit automatic cache eligibility to currently documented model IDs; omit retired Claude Sonnet 4 and exercise native caching against Sonnet 4.6 (#22).
+- Publish Titan Text Embeddings V2's documented 256/512/1024 dimension evidence so explicitly sized public `Legion::LLM.embed` requests can select the native offering. Verify the released facade, real discovery/router/callable, SDK wire body, and dimensionally valid vectors; retain rejection of unsupported sizes and malformed responses (#29, transferred from `lex-bedrock#5`).
 
 ## [0.5.10] - 2026-11-18
 
