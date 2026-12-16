@@ -7,6 +7,7 @@ gemspec
 # Local-tree resolution: use the adjacent lex-llm checkout when present so the
 # canonical-boundary work resolves against the unreleased 0.7.7.
 group :test do
+  gem 'legion-llm', '~> 0.16.41'
   lex_llm_path = File.expand_path('../lex-llm', __dir__)
   gem 'lex-llm', path: lex_llm_path if Dir.exist?(lex_llm_path)
 end

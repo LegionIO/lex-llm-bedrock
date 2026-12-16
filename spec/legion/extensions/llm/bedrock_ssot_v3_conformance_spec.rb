@@ -79,9 +79,17 @@ class BedrockSsotHarness
   # The PRODUCTION callable — it implements the fleet dispatch operations by
   # delegating to a per-instance Bedrock::Provider.
   def build_callable(instance_config:)
-    Legion::Extensions::Llm::Bedrock::Helpers::Callable.new(
+    callable = Legion::Extensions::Llm::Bedrock::Helpers::Callable.new(
       instance_cfg: instance_config, logger: Logger.new(File::NULL)
     )
+    callable.send(:provider).send(:runtime_client).stub_responses(
+      :converse, {
+        output: { message: { role: 'assistant', content: [{ text: 'ok' }] } },
+        metrics: { latency_ms: 1 },
+        stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+      }
+    )
+    callable
   end
 
   # Production draft path: the runner's public build_offering_draft
@@ -748,6 +756,13 @@ RSpec.describe Legion::Extensions::Llm::Bedrock do
     # is faked because the AWS SDK ships no canned event-stream stub.
     def stubbed_runtime_client
       real = Aws::BedrockRuntime::Client.new(region: 'us-east-1', stub_responses: true)
+      real.stub_responses(
+        :converse, {
+          output: { message: { role: 'assistant', content: [{ text: 'ok' }] } },
+          metrics: { latency_ms: 1 },
+          stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+        }
+      )
       make_stream = method(:converse_stream_fake)
       client = Object.new
       client.define_singleton_method(:converse_stream) do |**_request, &block|

@@ -28,8 +28,8 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Translator do
       expect(translator.capabilities[:stop_reasons]['guardrail_intervened']).to eq(:content_filter)
     end
 
-    it 'declares cache_control as false' do
-      expect(translator.capabilities[:cache_control]).to be false
+    it 'advertises native prompt cache control support' do
+      expect(translator.capabilities[:cache_control]).to be true
     end
   end
 
@@ -355,10 +355,10 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Translator do
           'output' => {
             'message' => {
               'content' => [{ 'text' => 'Hello, world!' }],
-              'role' => 'assistant',
-              'stop_reason' => 'end_turn'
+              'role' => 'assistant'
             }
           },
+          'stop_reason' => 'end_turn',
           'usage' => { 'input_tokens' => 12, 'output_tokens' => 10 }
         }
 
@@ -379,10 +379,10 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Translator do
                   'tool_use' => { 'tool_use_id' => 'tc1', 'name' => 'get_weather', 'input' => { 'location' => 'SF' } }
                 }
               ],
-              'role' => 'assistant',
-              'stop_reason' => 'tool_use'
+              'role' => 'assistant'
             }
           },
+          'stop_reason' => 'tool_use',
           'usage' => { 'input_tokens' => 100, 'output_tokens' => 50 }
         }
 
@@ -402,10 +402,10 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Translator do
                 { 'text' => 'Answer.' },
                 { 'reasoning' => { 'text' => 'Let me think...' } }
               ],
-              'role' => 'assistant',
-              'stop_reason' => 'end_turn'
+              'role' => 'assistant'
             }
           },
+          'stop_reason' => 'end_turn',
           'usage' => { 'input_tokens' => 10, 'output_tokens' => 20 }
         }
 
@@ -420,10 +420,10 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Translator do
           'output' => {
             'message' => {
               'content' => [{ 'text' => 'blocked' }],
-              'role' => 'assistant',
-              'stop_reason' => 'guardrail_intervened'
+              'role' => 'assistant'
             }
           },
+          'stop_reason' => 'guardrail_intervened',
           'usage' => { 'input_tokens' => 10, 'output_tokens' => 5 }
         }
 
@@ -649,10 +649,10 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Translator do
         'output' => {
           'message' => {
             'content' => [{ 'text' => "I'm doing well, thank you for asking!" }],
-            'role' => 'assistant',
-            'stop_reason' => 'end_turn'
+            'role' => 'assistant'
           }
         },
+        'stop_reason' => 'end_turn',
         'usage' => { 'input_tokens' => 12, 'output_tokens' => 10 }
       }
 

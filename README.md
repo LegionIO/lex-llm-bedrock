@@ -135,7 +135,32 @@ provider.embed(text: 'hello', model: 'amazon.titan-embed-text-v2:0')
 provider.count_tokens(messages: messages, model: model)
 ```
 
-`discover_offerings(live: false)` returns a small static catalog that is useful for routing defaults and unit tests. `discover_offerings(live: true)` calls Bedrock `ListFoundationModels` and maps the returned model summaries into `Legion::Extensions::Llm::Routing::ModelOffering` records.
+`discover_offerings` reads activated inventory snapshots. `Runners::Discovery.refresh` retrieves `ListFoundationModels` and publishes typed offering evidence through the shared discovery pipeline.
+
+### Public Titan embeddings
+
+The native provider implements Titan `InvokeModel`; the legacy `lex-bedrock`
+runner gem and removed `render_embedding_payload` probe are not this call path.
+After normal Legion startup and Bedrock discovery, use the governed facade:
+
+```ruby
+result = Legion::LLM.embed(
+  'Text to embed', provider: :bedrock,
+  model: 'amazon.titan-embed-text-v2:0', dimensions: 256
+)
+vector = result.fetch(:vector)
+```
+
+Discovery publishes V2's documented supported sizes: 256, 512, and 1024. This
+evidence is model-specific; it is not inferred for other Titan models.
+Explicit unsupported sizes are rejected before dispatch. Native requests contain
+`inputText` and optional `dimensions`; returned vectors and usage survive the
+public pipeline, which rejects dimensionally invalid provider responses.
+
+The public-facade regression uses the released `legion-llm` 0.16.x consumer in an
+isolated subprocess, with real startup, discovery, routing, dispatch, and metering.
+Only AWS HTTP responses are fixtures; it does not claim live AWS verification.
+See [AWS's Titan V2 limits and vector sizes](https://docs.aws.amazon.com/bedrock/latest/userguide/titan-embedding-models.html).
 
 ## Model Offerings
 
@@ -190,6 +215,20 @@ The implementation is intentionally limited to Bedrock operations documented by 
 
 Provider-specific request bodies are not guessed. Non-Titan embedding models raise until their documented body shape is added explicitly.
 
+### Response metadata
+
+Converse stop reasons come from the response-level `stopReason` field, including `end_turn`, `max_tokens`, and `tool_use`; an absent stop reason remains unknown. Synchronous responses and terminal streaming chunks preserve [native cache-read and cache-write token counts](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_TokenUsage.html), including explicit zero. Missing optional counts remain `nil`, not fabricated zero. Anthropic InvokeModel's `cache_creation_input_tokens` continues to map to canonical `cache_write_tokens`.
+
+## Prompt Caching
+
+For supported Claude model IDs, `cache_enabled?` enables automatic checkpoints after eligible tool definitions, the system prompt, and stable conversation history. Converse uses separate `cachePoint` blocks; Anthropic InvokeModel uses `cache_control`. The existing provider options `llm_cache_enabled` and `cache_control_prefix_tokens` control automatic caching and the number of recent messages excluded from history checkpoints (at least one).
+
+Eligibility uses documented model-specific minimums and a local estimate of four text characters per token. Media bytes are excluded; no extra CountTokens request is made. Unknown models and prefixes estimated below the minimum receive no automatic checkpoints. AWS evaluates the actual token count and decides whether a prefix is cached.
+
+Explicit canonical message, content-block, and tool cache controls retain their placement and suppress automatic checkpoints, including when automatic caching is disabled. Requests with more than four explicit checkpoints are rejected instead of silently dropping controls.
+
+Cache hits require an unchanged prefix and are not guaranteed. Changing tools invalidates later system/history caches; changing system content invalidates later history caches. Upstream per-turn system-prompt changes remain a separate concern. See [AWS prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html) for supported models, limits, and TTL behavior.
+
 ## Tool Calls
 
 Tool calls follow the Bedrock Converse `tool_config` shape. When tool call history is present in the message array, assistant messages emit proper `{ tool_use: { tool_use_id, name, input } }` content blocks. Tool results use `{ tool_result: { tool_use_id, content } }` blocks.
@@ -236,6 +275,8 @@ bundle exec rubocop                  # lint check (0 offenses expected)
 | `bedrock_spec.rb` | Provider surface: offerings, chat, stream, tools, embed, count_tokens, health, readiness, model listing, caching |
 | `discover_instances_spec.rb` | Credential discovery from ENV, Claude config, settings, Identity Broker, and deduplication |
 | `provider_contract_spec.rb` | Verifies all canonical methods use keyword-only arguments (no positional params) |
+| `provider_native_responses_spec.rb` | Native AWS JSON/event-stream decoding: cache counts, stop reasons, text, and tool calls |
+| `provider_prompt_caching_spec.rb` | Native request serialization: automatic and explicit cache boundaries, policy, limits, and unchanged caller data |
 | `actors/fleet_worker_spec.rb` | Fleet worker actor: runner class, function, use_runner?, enabled? |
 | `runners/fleet_worker_spec.rb` | Fleet worker runner: delegation to shared ProviderResponder |
 

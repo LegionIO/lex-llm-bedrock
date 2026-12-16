@@ -213,18 +213,22 @@ RSpec.describe Legion::Extensions::Llm::Bedrock do
   end
 
   it 'embeds through Titan InvokeModel and parses the documented embedding artifact' do
+    vector = Array.new(256) { |index| (index + 1) / 256.0 }
     allow(runtime_client).to receive(:invoke_model).and_return(
-      response(body: StringIO.new(Legion::JSON.generate('embedding' => [0.1, 0.2], 'inputTextTokenCount' => 4)))
+      response(body: StringIO.new(Legion::JSON.generate('embedding' => vector, 'inputTextTokenCount' => 4)))
     )
 
     embedding = provider.embed(text: 'hello', model: 'amazon.titan-embed-text-v2:0', dimensions: 256)
 
     expect(runtime_client).to have_received(:invoke_model).with(
-      hash_including(model_id: 'amazon.titan-embed-text-v2:0', content_type: 'application/json')
+      hash_including(
+        model_id: 'amazon.titan-embed-text-v2:0', content_type: 'application/json',
+        body: satisfy { |body| Legion::JSON.load(body) == { inputText: 'hello', dimensions: 256 } }
+      )
     )
     expect(embedding[:text]).to eq('hello')
     expect(embedding[:model]).to eq('amazon.titan-embed-text-v2:0')
-    expect(embedding[:embedding]).to eq([0.1, 0.2])
+    expect(embedding[:embedding]).to eq(vector)
     expect(embedding[:usage]).to be_a(CANONICAL::Usage)
     expect(embedding[:usage].input_tokens).to eq(4)
   end

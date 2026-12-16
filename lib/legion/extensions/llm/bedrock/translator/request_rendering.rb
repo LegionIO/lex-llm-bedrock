@@ -28,7 +28,10 @@ module Legion
                 payload[:seed] = params.seed if params.seed
               end
               payload[:stream] = true if canonical.stream
-              payload.compact
+              Legion::Extensions::Llm::Bedrock::PromptCaching.apply(
+                payload: payload.compact, model: mid, target: :converse,
+                enabled: cache_policy.cache_enabled?, exclude_messages: cache_policy.cache_control_prefix_tokens
+              )
             end
 
             def inference_profile_id(model_id)
@@ -88,9 +91,13 @@ module Legion
             def build_converse_tool_config(canonical)
               return nil unless canonical.tools && !canonical.tools.empty?
 
-              tools = canonical.tools.values.map do |tool|
-                { tool_spec: { name: tool.name, description: tool.description.to_s,
-                               input_schema: { json: tool.parameters } } }
+              tools = canonical.tools.values.flat_map do |tool|
+                blocks = [{ tool_spec: { name: tool.name, description: tool.description.to_s,
+                                         input_schema: { json: tool.parameters } } }]
+                control = tool.metadata[:cache_control] || tool.metadata['cache_control']
+                Legion::Extensions::Llm::Bedrock::PromptCaching.project_control(
+                  blocks: blocks, control: control, target: :converse
+                )
               end
 
               result = { tools: tools }
@@ -110,8 +117,6 @@ module Legion
 
             def render_invoke_model(canonical)
               body = {
-                # B18: the single max_tokens owner (params member, then the
-                # shared dialect decision) — no model-object fork.
                 max_tokens: RenderDefaults.max_tokens(canonical.params, target: :invoke_model),
                 messages: render_invoke_messages(canonical.messages),
                 anthropic_version: 'bedrock-2023-05-31'
@@ -125,7 +130,10 @@ module Legion
               body[:tool_choice] = tool_data[:tool_choice] if tool_data && tool_data[:tool_choice]
               apply_invoke_thinking!(body, canonical)
               body[:stream] = true if canonical.stream
-              body.compact
+              Legion::Extensions::Llm::Bedrock::PromptCaching.apply(
+                payload: body.compact, model: model_from_request(canonical), target: :invoke_model,
+                enabled: cache_policy.cache_enabled?, exclude_messages: cache_policy.cache_control_prefix_tokens
+              )
             end
 
             # B2: one shared thinking wire builder (ThinkingModes) — the
@@ -176,8 +184,12 @@ module Legion
               return nil unless canonical.tools && !canonical.tools.empty?
 
               tools = canonical.tools.values.map do |tool|
-                { name: tool.name, description: (tool.description || '').to_s,
-                  input_schema: tool.parameters }
+                wire = { name: tool.name, description: (tool.description || '').to_s,
+                         input_schema: tool.parameters }
+                control = tool.metadata[:cache_control] || tool.metadata['cache_control']
+                Legion::Extensions::Llm::Bedrock::PromptCaching.project_block_control(
+                  block: wire, control: control, target: :invoke_model
+                )
               end
               result = { tools: tools }
               choice = canonical.tool_choice
