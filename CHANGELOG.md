@@ -3,6 +3,7 @@
 ## [0.5.11] - 2026-12-16
 
 ### Fixed
+- Publish the 1,000,000-token context window for Bedrock Claude Opus 4.6, 4.7, 4.8 and Sonnet 4.6. Discovery and model details use the same version-aware lookup for native IDs and inference profiles. Older Claude 4 releases retain their 200,000-token window.
 - Preserve native Converse cache-write counts and response-level stop reasons. Both synchronous responses and terminal streaming chunks retain positive, zero, and absent cache counts; optional AWS SDK usage members no longer raise when absent. Anthropic InvokeModel cache-creation usage remains supported (#26).
 - Render native prompt-cache checkpoints for eligible Claude requests through both Converse and Anthropic InvokeModel. Share the provider cache policy with the canonical translator, preserve explicit cache boundaries, enforce the four-checkpoint limit, and leave unsupported or short prefixes uncached (#22).
 - Limit automatic cache eligibility to currently documented model IDs; omit retired Claude Sonnet 4 and exercise native caching against Sonnet 4.6 (#22).

@@ -189,11 +189,12 @@ Models already prefixed (`us.`, `eu.`, `ap.`, `arn:`) are passed through unchang
 
 ## Context Windows
 
-Static context window data is available for known models without making live API calls. Looked up by prefix match in `Provider::CONTEXT_WINDOWS`.
+Discovery and model details use `Provider.context_window_for` to look up the model's context window. Inference profile prefixes such as `us.` and `global.` leave the window unchanged. The inventory retains the original model ID. These limits include input and output tokens. The router still applies its configured headroom.
 
 | Model prefix | Context |
 |-------------|---------|
-| `anthropic.claude-*` (all) | 200,000 |
+| Claude [Opus 4.6](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-6.html), [4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html), [4.8](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-8.html) and [Sonnet 4.6](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-6.html) | 1,000,000 |
+| Earlier Claude Opus 4 and Sonnet 4 releases, Haiku 4 and supported Claude 3 models | 200,000 |
 | `meta.llama3*` | 128,000 |
 | `mistral.mistral-*` | 128,000 |
 | `amazon.nova-pro`, `nova-lite` | 300,000 |

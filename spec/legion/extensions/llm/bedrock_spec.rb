@@ -106,6 +106,41 @@ RSpec.describe Legion::Extensions::Llm::Bedrock do
       expect(offerings.first).to be_a(Legion::Extensions::Llm::Inventory::LaneRecord)
     end
 
+    it 'publishes the same window for native model details and activated inference profiles' do
+      models = %w[
+        anthropic.claude-opus-4-6-v1 anthropic.claude-opus-4-7 anthropic.claude-opus-4-8
+        anthropic.claude-sonnet-4-6 us.anthropic.claude-opus-4-6-v1:0 eu.anthropic.claude-opus-4-7
+        global.anthropic.claude-opus-4-8 au.anthropic.claude-opus-4-6-v1 jp.anthropic.claude-sonnet-4-6
+      ]
+      activate_default_instance(models)
+
+      lanes = provider.discover_offerings
+      expect(lanes.map(&:model)).to match_array(models)
+      lanes.each do |lane|
+        expect(lane.context_evidence).to have_attributes(status: :known, source: :provider_catalog, value: 1_000_000)
+        expect(provider.model_detail(lane.model)).to eq(context_window: 1_000_000)
+      end
+    end
+
+    it 'keeps older models, other families and unknown IDs out of the long-context group' do
+      windows = {
+        'anthropic.claude-opus-4-20250515-v1:0' => 200_000,
+        'anthropic.claude-opus-4-5-20251101-v1:0' => 200_000,
+        'anthropic.claude-opus-4-60-v1' => 200_000,
+        'anthropic.claude-sonnet-4-20250514-v1:0' => 200_000,
+        'anthropic.claude-haiku-4-5-20251001-v1:0' => 200_000,
+        'amazon.nova-pro-v1:0' => 300_000,
+        'custom.anthropic.claude-opus-4-7' => nil
+      }
+      activate_default_instance(windows.keys)
+
+      provider.discover_offerings.each do |lane|
+        window = windows.fetch(lane.model)
+        expect(lane.context_evidence.value).to eq(window)
+        expect(provider.model_detail(lane.model)).to eq(window && { context_window: window })
+      end
+    end
+
     it 'returns no offerings for an instance that never claimed' do
       expect(provider.discover_offerings).to be_empty
     end

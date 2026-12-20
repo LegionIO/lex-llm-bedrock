@@ -25,7 +25,13 @@ module Legion
 
           ALIASES = STATIC_MODELS.to_h { |entry| [entry.fetch(:alias), entry.fetch(:model)] }.freeze
 
+          # Match specific releases before their family defaults. These are
+          # Bedrock model IDs, independent of the configured display aliases.
           CONTEXT_WINDOWS = {
+            'anthropic.claude-opus-4-6' => 1_000_000,
+            'anthropic.claude-opus-4-7' => 1_000_000,
+            'anthropic.claude-opus-4-8' => 1_000_000,
+            'anthropic.claude-sonnet-4-6' => 1_000_000,
             'anthropic.claude-sonnet-4' => 200_000,
             'anthropic.claude-haiku-4' => 200_000,
             'anthropic.claude-opus-4' => 200_000,

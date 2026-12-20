@@ -238,11 +238,7 @@ module Legion
             end
 
             def build_context_evidence(model_id:)
-              # B20: one CONTEXT_WINDOWS owner (Provider::CONTEXT_WINDOWS) —
-              # the duplicated actor-side table (drift risk one edit away) is
-              # gone.
-              context_windows = Legion::Extensions::Llm::Bedrock::Provider::CONTEXT_WINDOWS
-              ctx = context_windows.find { |prefix, _| model_id.start_with?(prefix) }&.last
+              ctx = Legion::Extensions::Llm::Bedrock::Provider.context_window_for(model_id: model_id)
               klass = Legion::Extensions::Llm::Inventory::ValueEvidence
               if ctx
                 klass.new(status: :known, value: ctx, source: :provider_catalog)

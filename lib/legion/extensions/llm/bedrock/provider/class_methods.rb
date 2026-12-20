@@ -34,6 +34,17 @@ module Legion
               ALIASES.fetch(model_id.to_s, model_id.to_s)
             end
 
+            # Strip only the inference profile scope for catalog lookup. Keep
+            # the original ID on the lane and require a version boundary so
+            # e.g. opus-4-60 cannot inherit the opus-4-6 window.
+            def context_window_for(model_id:, **)
+              id = model_id.to_s.sub(/\A(?:global|us|eu|ap|apac|au|jp)\./, '')
+              CONTEXT_WINDOWS.each do |prefix, tokens|
+                return tokens if id == prefix || id.start_with?("#{prefix}-", "#{prefix}:")
+              end
+              nil
+            end
+
             def inference_profile_id(model, geo_prefix: 'us', region: nil)
               return model if model.start_with?('arn:')
 
