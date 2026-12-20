@@ -20,11 +20,11 @@ module Legion
             # B5: system arrives as the folded member value (the dispatch
             # edge folded system-role messages); messages are system-free.
             def invoke_model_chat(messages:, model:, tools: {}, tool_prefs: nil,
-                                  system: nil, thinking: nil, params: nil)
+                                  system: nil, system_segments: nil, thinking: nil, params: nil)
               mid = model_id(model)
               body = build_invoke_model_body(
                 messages: messages, model: mid, tools: tools, tool_prefs: tool_prefs,
-                system: system, thinking: thinking, params: params
+                system: system, system_segments: system_segments, thinking: thinking, params: params
               )
               log.debug { "bedrock.provider.invoke_model_chat: model=#{mid} thinking=#{thinking.inspect}" }
 
@@ -44,12 +44,12 @@ module Legion
               parse_invoke_model_response_hash(parsed_body, mid)
             end
 
-            def invoke_model_stream(messages:, model:, tools: {}, tool_prefs: nil, system: nil,
-                                    thinking: nil, params: nil, &)
+            def invoke_model_stream(messages:, model:, tools: {}, tool_prefs: nil,
+                                    system: nil, system_segments: nil, thinking: nil, params: nil, &)
               mid = model_id(model)
               body = build_invoke_model_body(
                 messages: messages, model: mid, tools: tools, tool_prefs: tool_prefs,
-                system: system, thinking: thinking, params: params
+                system: system, system_segments: system_segments, thinking: thinking, params: params
               )
               log.debug { "bedrock.provider.invoke_model_stream: model=#{mid} thinking=#{thinking.inspect}" }
 
@@ -130,14 +130,27 @@ module Legion
             # thinking wire: { type: 'adaptive' } + output_config: { effort: }
             # + 'effort-2025-11-24' in the anthropic_beta array.
             def build_invoke_model_body(messages:, model:, tools: {}, tool_prefs: nil, system: nil,
-                                        thinking: nil, params: nil)
+                                        system_segments: nil, thinking: nil, params: nil)
               effective_mt = RenderDefaults.max_tokens(params, target: :invoke_model)
               body = {
                 max_tokens: effective_mt,
-                messages: format_invoke_model_messages(messages),
+                messages: format_invoke_model_messages(messages, consolidate: false),
                 anthropic_version: 'bedrock-2023-05-31'
               }
-              body[:system] = [{ type: 'text', text: system }] if system
+              if system
+                system_blocks = if system_segments && !system_segments.empty?
+                                  system_segments.flat_map do |segment|
+                                    [{ type: 'text', text: segment.fetch(:text) }].tap do |blocks|
+                                      Legion::Extensions::Llm::Bedrock::PromptCaching.project_control(
+                                        blocks: blocks, control: segment[:cache_control], target: :invoke_model
+                                      )
+                                    end
+                                  end
+                                else
+                                  [{ type: 'text', text: system }]
+                                end
+                body[:system] = system_blocks
+              end
               body[:temperature] = params&.temperature if params&.temperature
               if tools && !tools.empty?
                 tool_format = format_invoke_model_tools(tools, tool_prefs)
@@ -145,24 +158,26 @@ module Legion
                 body[:tool_choice] = tool_format[:tool_choice] if tool_format[:tool_choice]
               end
 
-              # Adaptive thinking path — emit { type: 'adaptive' }, output_config
-              # (when effort is set), and append the effort beta header.
               adaptive = ThinkingModes.adaptive_wire(thinking:, model_id: model)
               if adaptive
                 body[:thinking] = adaptive[:thinking]
                 body[:output_config] = adaptive[:output_config] if adaptive[:output_config]
                 body[:anthropic_beta] = Array(body[:anthropic_beta]) | [adaptive[:beta_header]]
               else
-                # Budgeted thinking path (existing behavior).
                 thinking_cfg = ThinkingModes.thinking_wire(
                   thinking:, model_id: model, params:, effective_max_tokens: effective_mt
                 )
                 body[:thinking] = thinking_cfg if thinking_cfg
               end
+              Legion::Extensions::Llm::Bedrock::PromptCaching.apply(
+                payload: body, model:, target: :invoke_model,
+                enabled: cache_enabled?, exclude_messages: cache_control_prefix_tokens
+              )
+              body[:messages] = consolidate_adjacent_roles(body[:messages])
               body
             end
 
-            def format_invoke_model_messages(messages)
+            def format_invoke_model_messages(messages, consolidate: true)
               formatted = messages.filter_map do |msg|
                 role = msg.role.to_s
                 next if role == 'system'
@@ -178,9 +193,13 @@ module Legion
 
                 next if content.nil? || (content.is_a?(Array) && content.empty?)
 
-                { role: role == 'tool' ? 'user' : role, content: content }
+                wire = { role: role == 'tool' ? 'user' : role, content: content }
+                Legion::Extensions::Llm::Bedrock::PromptCaching.project_control(
+                  blocks: wire[:content], control: msg.cache_control, target: :invoke_model
+                )
+                wire
               end
-              consolidate_adjacent_roles(formatted)
+              consolidate ? consolidate_adjacent_roles(formatted) : formatted
             end
 
             def format_invoke_model_content(msg)
@@ -206,21 +225,24 @@ module Legion
             def invoke_user_content_block(block)
               return nil unless block.is_a?(Canonical::ContentBlock)
 
-              if block.text?
-                text = block.text.to_s
-                return nil if text.strip.empty?
+              wire = if block.text?
+                       text = block.text.to_s
+                       return nil if text.strip.empty?
 
-                { type: 'text', text: text }
-              elsif block.type == :image
-                {
-                  type: 'image',
-                  source: {
-                    type: 'base64',
-                    media_type: block.media_type,
-                    data: block.data
-                  }
-                }
-              end
+                       { type: 'text', text: text }
+                     elsif block.type == :image
+                       {
+                         type: 'image',
+                         source: {
+                           type: 'base64',
+                           media_type: block.media_type,
+                           data: block.data
+                         }
+                       }
+                     end
+              Legion::Extensions::Llm::Bedrock::PromptCaching.project_block_control(
+                block: wire, control: block.cache_control, target: :invoke_model
+              )
             end
 
             def format_invoke_model_tool_result(msg)
@@ -230,9 +252,7 @@ module Legion
             end
 
             def format_invoke_model_assistant(msg)
-              blocks = []
-              text = msg.text.to_s
-              blocks << { type: 'text', text: text } unless text.strip.empty?
+              blocks = format_invoke_model_content(msg)
 
               Array(msg.tool_calls).each do |call|
                 blocks << {
@@ -252,11 +272,15 @@ module Legion
             # ToolDefinition construction.
             def format_invoke_model_tools(tools, tool_prefs)
               tool_list = tools.values.map do |tool|
-                {
+                wire = {
                   name: tool.name,
                   description: tool.description,
                   input_schema: tool.parameters
                 }
+                control = tool.metadata[:cache_control] || tool.metadata['cache_control']
+                Legion::Extensions::Llm::Bedrock::PromptCaching.project_block_control(
+                  block: wire, control: control, target: :invoke_model
+                )
               end
 
               result = { tools: tool_list }

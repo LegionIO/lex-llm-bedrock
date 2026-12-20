@@ -120,7 +120,7 @@ module Legion
                 ),
                 context_evidence: build_context_evidence(model_id: model_id),
                 max_output_evidence: build_max_output_evidence,
-                embedding_dimensions_evidence: build_embedding_dimensions_evidence,
+                embedding_dimensions_evidence: build_embedding_dimensions_evidence(model_id: model_id),
                 model_revision_evidence: build_model_revision_evidence,
                 tokenizer_evidence: build_tokenizer_evidence,
                 quota_domains: build_quota_domains(instance_cfg: instance_cfg, model_id: model_id),
@@ -238,11 +238,7 @@ module Legion
             end
 
             def build_context_evidence(model_id:)
-              # B20: one CONTEXT_WINDOWS owner (Provider::CONTEXT_WINDOWS) —
-              # the duplicated actor-side table (drift risk one edit away) is
-              # gone.
-              context_windows = Legion::Extensions::Llm::Bedrock::Provider::CONTEXT_WINDOWS
-              ctx = context_windows.find { |prefix, _| model_id.start_with?(prefix) }&.last
+              ctx = Legion::Extensions::Llm::Bedrock::Provider.context_window_for(model_id: model_id)
               klass = Legion::Extensions::Llm::Inventory::ValueEvidence
               if ctx
                 klass.new(status: :known, value: ctx, source: :provider_catalog)
@@ -255,8 +251,14 @@ module Legion
               Legion::Extensions::Llm::Inventory::ValueEvidence.new(status: :unknown, source: :absent)
             end
 
-            def build_embedding_dimensions_evidence
-              Legion::Extensions::Llm::Inventory::ValueEvidence.new(status: :unknown, source: :absent)
+            def build_embedding_dimensions_evidence(model_id:)
+              unless model_id == 'amazon.titan-embed-text-v2:0'
+                return Legion::Extensions::Llm::Inventory::ValueEvidence.new(status: :unknown, source: :absent)
+              end
+
+              Legion::Extensions::Llm::Inventory::ValueEvidence.new(
+                status: :known, value: [256, 512, 1024], source: :provider_implementation
+              )
             end
 
             def build_model_revision_evidence

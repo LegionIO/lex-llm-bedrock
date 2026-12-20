@@ -45,7 +45,7 @@ module Legion
             private
 
             def fetch_model_detail(model_name)
-              ctx = CONTEXT_WINDOWS.find { |prefix, _| model_name.start_with?(prefix) }&.last
+              ctx = Legion::Extensions::Llm::Bedrock::Provider.context_window_for(model_id: model_name)
               ctx ? { context_window: ctx } : nil
             end
 

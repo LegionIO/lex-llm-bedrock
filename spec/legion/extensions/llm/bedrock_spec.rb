@@ -106,6 +106,50 @@ RSpec.describe Legion::Extensions::Llm::Bedrock do
       expect(offerings.first).to be_a(Legion::Extensions::Llm::Inventory::LaneRecord)
     end
 
+    context 'with an isolated model detail cache' do
+      before do
+        # Keep the public model_detail path without requiring a running cache server.
+        store = {}
+        allow(provider).to receive(:cache_get) { |key| store[key] }
+        allow(provider).to receive(:cache_set) { |key, value, **| store[key] = value }
+      end
+
+      it 'publishes the same window for native model details and activated inference profiles' do
+        models = %w[
+          anthropic.claude-opus-4-6-v1 anthropic.claude-opus-4-7 anthropic.claude-opus-4-8
+          anthropic.claude-sonnet-4-6 us.anthropic.claude-opus-4-6-v1:0 eu.anthropic.claude-opus-4-7
+          global.anthropic.claude-opus-4-8 au.anthropic.claude-opus-4-6-v1 jp.anthropic.claude-sonnet-4-6
+        ]
+        activate_default_instance(models)
+
+        lanes = provider.discover_offerings
+        expect(lanes.map(&:model)).to match_array(models)
+        lanes.each do |lane|
+          expect(lane.context_evidence).to have_attributes(status: :known, source: :provider_catalog, value: 1_000_000)
+          expect(provider.model_detail(lane.model)).to eq(context_window: 1_000_000)
+        end
+      end
+
+      it 'keeps older models, other families and unknown IDs out of the long-context group' do
+        windows = {
+          'anthropic.claude-opus-4-20250515-v1:0' => 200_000,
+          'anthropic.claude-opus-4-5-20251101-v1:0' => 200_000,
+          'anthropic.claude-opus-4-60-v1' => 200_000,
+          'anthropic.claude-sonnet-4-20250514-v1:0' => 200_000,
+          'anthropic.claude-haiku-4-5-20251001-v1:0' => 200_000,
+          'amazon.nova-pro-v1:0' => 300_000,
+          'custom.anthropic.claude-opus-4-7' => nil
+        }
+        activate_default_instance(windows.keys)
+
+        provider.discover_offerings.each do |lane|
+          window = windows.fetch(lane.model)
+          expect(lane.context_evidence.value).to eq(window)
+          expect(provider.model_detail(lane.model)).to eq(window && { context_window: window })
+        end
+      end
+    end
+
     it 'returns no offerings for an instance that never claimed' do
       expect(provider.discover_offerings).to be_empty
     end
@@ -213,18 +257,22 @@ RSpec.describe Legion::Extensions::Llm::Bedrock do
   end
 
   it 'embeds through Titan InvokeModel and parses the documented embedding artifact' do
+    vector = Array.new(256) { |index| (index + 1) / 256.0 }
     allow(runtime_client).to receive(:invoke_model).and_return(
-      response(body: StringIO.new(Legion::JSON.generate('embedding' => [0.1, 0.2], 'inputTextTokenCount' => 4)))
+      response(body: StringIO.new(Legion::JSON.generate('embedding' => vector, 'inputTextTokenCount' => 4)))
     )
 
     embedding = provider.embed(text: 'hello', model: 'amazon.titan-embed-text-v2:0', dimensions: 256)
 
     expect(runtime_client).to have_received(:invoke_model).with(
-      hash_including(model_id: 'amazon.titan-embed-text-v2:0', content_type: 'application/json')
+      hash_including(
+        model_id: 'amazon.titan-embed-text-v2:0', content_type: 'application/json',
+        body: satisfy { |body| Legion::JSON.load(body) == { inputText: 'hello', dimensions: 256 } }
+      )
     )
     expect(embedding[:text]).to eq('hello')
     expect(embedding[:model]).to eq('amazon.titan-embed-text-v2:0')
-    expect(embedding[:embedding]).to eq([0.1, 0.2])
+    expect(embedding[:embedding]).to eq(vector)
     expect(embedding[:usage]).to be_a(CANONICAL::Usage)
     expect(embedding[:usage].input_tokens).to eq(4)
   end

@@ -14,6 +14,7 @@ require 'legion/extensions/llm/bedrock/provider/client_helpers'
 require 'legion/extensions/llm/bedrock/provider/model_catalog_helpers'
 require 'legion/extensions/llm/bedrock/provider/converse_helpers'
 require 'legion/extensions/llm/bedrock/provider/invoke_model_helpers'
+require 'legion/extensions/llm/bedrock/provider/prompt_caching'
 require 'legion/extensions/llm/bedrock/provider/dispatch_helpers'
 
 module Legion
@@ -65,7 +66,7 @@ module Legion
           end
 
           def translator
-            @translator ||= Translator.new(region: region)
+            @translator ||= Translator.new(region: region, geo_prefix: geo_prefix, cache_policy: self)
           end
 
           def settings
