@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.14] - 2026-12-24
+
+### Fixed
+- Honor `extensions.llm.bedrock.instances.env_bearer.enabled: false` during discovery. Refresh removes the disabled environment source while keeping configured Bedrock instances available.
+
 ## [0.5.10] - 2026-11-18
 
 ### Fixed

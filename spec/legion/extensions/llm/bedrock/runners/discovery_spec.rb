@@ -152,6 +152,30 @@ RSpec.describe Legion::Extensions::Llm::Bedrock::Runners::Discovery do
     end
   end
 
+  describe 'environment bearer discovery' do
+    it 'removes a disabled source on refresh and keeps the configured instance available' do
+      client, = make_client(healthy: true)
+      allow(runner).to receive(:build_bedrock_client).and_return(client)
+      allow(credential_sources).to receive(:env).with('AWS_BEARER_TOKEN_BEDROCK').and_return('tok-env')
+      allow(credential_sources).to receive(:env).with('AWS_DEFAULT_REGION').and_return('us-east-1')
+      bedrock_settings[:instances] = { east: east_config }
+      environment = key_for(:env_bearer, east_config(bearer_token: 'tok-env'))
+      east = key_for(:east, east_config)
+
+      runner.refresh
+      expect(registry.snapshot.instance(instance_key: environment).availability.state).to eq(:available)
+
+      bedrock_settings[:instances][:env_bearer] = { enabled: false }
+      runner.refresh
+      expect(registry.snapshot.publication_status(instance_key: environment)).to be_nil
+      expect(registry.snapshot.instance(instance_key: east).availability.state).to eq(:available)
+
+      bedrock_settings[:instances][:env_bearer][:enabled] = true
+      runner.refresh
+      expect(registry.snapshot.instance(instance_key: environment).availability.state).to eq(:available)
+    end
+  end
+
   describe 'initial claim and activation' do
     before do
       allow(credential_sources).to receive(:setting).with(:extensions, :llm, :bedrock)

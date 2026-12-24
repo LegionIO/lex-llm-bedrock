@@ -20,6 +20,8 @@ module Legion
           end
 
           def discover_env_bearer(candidates)
+            return if candidates.dig(:env_bearer, :enabled) == false
+
             bearer = CredentialSources.env('AWS_BEARER_TOKEN_BEDROCK')
             return unless bearer
 
