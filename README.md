@@ -2,7 +2,7 @@
 
 Amazon Bedrock provider extension for `Legion::Extensions::Llm`.
 
-This gem adds a hosted Bedrock provider surface for Legion LLM routing. It uses the official AWS SDK for Ruby and keeps discovery offline by default, so loading the extension or running tests does not require live AWS credentials. It requires `lex-llm >= 0.4.3` for the shared provider contract, response normalization, model offering, readiness, fleet envelope contract, and provider-owned fleet responder execution.
+This provider uses the AWS SDK for Ruby and requires `lex-llm >= 0.8.4` for canonical messages, inventory discovery and fleet execution. You can load the extension and run its tests without live AWS credentials.
 
 ## Architecture
 
@@ -13,13 +13,13 @@ Legion::Extensions::Llm::Bedrock
 │   ├── chat / stream           # Converse / ConverseStream API calls
 │   ├── embed                   # Titan InvokeModel embedding
 │   ├── count_tokens            # CountTokens API call
-│   ├── discover_offerings      # Static catalog + live ListFoundationModels
+│   ├── discover_offerings      # Read the active inventory for this instance
 │   ├── health / readiness      # Provider health checks with live AWS verification
-│   ├── list_models             # Live model enumeration
 │   ├── invoke_model_chat       # Native Anthropic payload for thinking-enabled models
 │   └── invoke_model_stream     # Native Anthropic streaming for thinking-enabled models
 ├── Actor::FleetWorker          # Provider-owned fleet subscription gate
-├── Actor::DiscoveryRefresh     # Periodic model catalog refresh (conditional on actor runtime)
+├── Actor::Discovery            # Schedule refreshes when the host actor runtime is available
+├── Runners::Discovery          # Check readiness and publish the Bedrock catalog
 └── Runners::FleetWorker        # Delegates fleet requests to lex-llm ProviderResponder
 ```
 
@@ -34,17 +34,35 @@ The `Provider` class decides at call time which API path to use:
 
 ### Instance Discovery
 
-`Legion::Extensions::Llm::Bedrock.discover_instances` scans five credential sources in priority order, deduplicates by fingerprint, and returns a hash of `{ instance_name => config_hash }` pairs:
+`Legion::Extensions::Llm::Bedrock.discover_instances` checks named instances first, then the top-level Bedrock settings and the remaining sources below. When credentials match, the first source keeps its instance name.
 
 | Source | Key | How it works |
 |--------|-----|--------------|
+| Extension settings | Named instances, then `:settings` | Reads `extensions.llm.bedrock.instances` and `extensions.llm.bedrock` |
 | ENV bearer | `:env_bearer` | Reads `AWS_BEARER_TOKEN_BEDROCK` from environment |
 | Claude config bearer | `:claude` | Reads `AWS_BEARER_TOKEN_BEDROCK` from Claude env/config, falls back to pattern match on any key containing `AWS`, `BEARER`, `TOKEN`, `BEDROCK` |
 | ENV SigV4 | `:env_sigv4` | Reads `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` from environment |
-| Extension settings | `:settings` + named instances | Reads from `extensions.llm.bedrock` settings, normalizes generic keys to `bedrock_*` prefix |
 | Identity Broker | `:broker` | Reads `Legion::Identity::Broker.credentials_for(:aws)` when the module is defined |
 
 Instances with unresolved credential references (`vault://` or `env://` URIs) are filtered out.
+
+To skip discovery of `AWS_BEARER_TOKEN_BEDROCK` from the process environment, set `extensions.llm.bedrock.instances.env_bearer.enabled` to the boolean `false`.
+
+```json
+{
+  "extensions": {
+    "llm": {
+      "bedrock": {
+        "instances": {
+          "env_bearer": { "enabled": false }
+        }
+      }
+    }
+  }
+}
+```
+
+The next discovery refresh removes the `env_bearer` instance from inventory. Named Bedrock instances, Claude configuration, environment SigV4 credentials and the identity broker remain eligible. Set `enabled` to `true` or omit it to allow environment bearer discovery again.
 
 ## Dependencies
 
@@ -54,8 +72,8 @@ Instances with unresolved credential references (`vault://` or `env://` URIs) ar
 | `aws-sdk-bedrockruntime` | Yes | Bedrock runtime client (Converse, InvokeModel) |
 | `legion-json` (>= 1.2.1) | Yes | JSON serialization |
 | `legion-logging` (>= 1.3.2) | Yes | Structured logging via Helper |
-| `legion-settings` (>= 1.3.14) | Yes | Configuration |
-| `lex-llm` (>= 0.4.3) | Yes | Shared provider contract, response normalization, model offerings, fleet envelopes, and fleet responder execution |
+| `legion-settings` (>= 1.4.2) | Yes | Configuration |
+| `lex-llm` (>= 0.8.4) | Yes | Shared provider contract, response normalization, model offerings, fleet envelopes, and fleet responder execution |
 | `legion-transport` (>= 1.4.14) | Yes | AMQP subscriptions and replies |
 
 ## File Map
@@ -63,9 +81,9 @@ Instances with unresolved credential references (`vault://` or `env://` URIs) ar
 | Path | Purpose |
 |------|---------|
 | `lib/legion/extensions/llm/bedrock.rb` | Entry point: namespace, default settings, instance discovery, credential sources, and shared provider registration metadata |
-| `lib/legion/extensions/llm/bedrock/provider.rb` | Full Bedrock provider implementation (1500+ lines) — Converse, invoke_model, streaming, tool calls, thinking, embeddings, health, and discovery |
+| `lib/legion/extensions/llm/bedrock/provider.rb` | Provider class and modules for Bedrock dispatch, streaming, tools, embeddings and health |
 | `lib/legion/extensions/llm/bedrock/actors/fleet_worker.rb` | Starts the provider-owned fleet subscriber when an instance opts in |
-| `lib/legion/extensions/llm/bedrock/actors/discovery_refresh.rb` | Periodic model catalog refresh actor (loaded only when `Legion::Extensions::Actors::Every` is available) |
+| `lib/legion/extensions/llm/bedrock/actors/discovery.rb` | Periodic model catalog refresh actor (loaded only when `Legion::Extensions::Actors::Every` is available) |
 | `lib/legion/extensions/llm/bedrock/runners/fleet_worker.rb` | Hands provider fleet requests to `Legion::Extensions::Llm::Fleet::ProviderResponder` |
 | `lib/legion/extensions/llm/bedrock/version.rb` | `VERSION` constant |
 
@@ -124,27 +142,22 @@ Fleet execution stays inside this provider extension until the final handoff to 
 ```ruby
 provider = Legion::Extensions::Llm::Bedrock::Provider.new(Legion::Extensions::Llm.config)
 
-provider.discover_offerings(live: false)
-provider.offering_for(model: 'anthropic.claude-3-haiku-20240307-v1:0')
+provider.discover_offerings
+provider.discover_offerings(model: 'anthropic.claude-3-haiku-20240307-v1:0')
 provider.health(live: false)
-messages = [Legion::Extensions::Llm::Message.new(role: :user, content: 'hello')]
+messages = [Legion::Extensions::Llm::Canonical::Message.build(role: :user, content: 'hello')]
 model = 'anthropic.claude-3-haiku-20240307-v1:0'
 provider.chat(messages: messages, model: model)
-provider.stream(messages: messages, model: model) { |chunk| chunk.content }
+provider.stream(messages: messages, model: model) { |chunk| print chunk.delta if chunk.text_delta? }
 provider.embed(text: 'hello', model: 'amazon.titan-embed-text-v2:0')
 provider.count_tokens(messages: messages, model: model)
 ```
 
-`discover_offerings(live: false)` returns a small static catalog that is useful for routing defaults and unit tests. `discover_offerings(live: true)` calls Bedrock `ListFoundationModels` and maps the returned model summaries into `Legion::Extensions::Llm::Routing::ModelOffering` records.
+`discover_offerings` reads the instance’s active inventory snapshot, even with `live: true`. It returns an empty array before activation. `Legion::Extensions::Llm::Bedrock::Runners::Discovery.refresh` calls `ListFoundationModels` to update the catalog.
 
 ## Model Offerings
 
-Every offering uses:
-
-- `provider_family: :bedrock`
-- `transport: :aws_sdk`
-- the Bedrock model ID as `model`
-- `metadata[:model_family]` inferred from the provider prefix or accepted from the caller
+Each `Legion::Extensions::Llm::Inventory::LaneRecord` identifies the configured instance through `instance_key` and the Bedrock model through `model`.
 
 Known aliases are intentionally small and conservative. For example, `claude-3-haiku` resolves to `anthropic.claude-3-haiku-20240307-v1:0`, while the preserved Bedrock model ID remains the routing model.
 
