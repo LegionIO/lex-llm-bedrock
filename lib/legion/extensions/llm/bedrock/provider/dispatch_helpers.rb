@@ -189,9 +189,10 @@ module Legion
             end
 
             def log_chat_request(request, model, tools, params, tool_prefs)
+              param_keys = params.to_h.keys.map(&:to_s).sort.join(',')
               log.debug do
                 "bedrock.provider.chat: request prepared model=#{model_id(model)} tools=#{tools.size} " \
-                  "tool_choice=#{tool_choice_label(tool_prefs)} param_keys=#{params.keys.map(&:to_s).sort.join(',')}"
+                  "tool_choice=#{tool_choice_label(tool_prefs)} param_keys=#{param_keys}"
               end
               thinking_config = request.dig(:additional_model_request_fields, :thinking)
               log.debug { "bedrock.provider.chat: thinking_config=#{thinking_config.inspect}" } if thinking_config

@@ -47,6 +47,12 @@ RSpec.describe Legion::Extensions::Llm::Bedrock do
     expect(described_class::Provider.ancestors).to include(Legion::Logging::Helper)
   end
 
+  it 'logs canonical Params through its hash projection' do
+    params = CANONICAL::Params.build(temperature: 0.2)
+
+    expect { provider.send(:log_chat_request, {}, model, {}, params, nil) }.not_to raise_error
+  end
+
   it 'exposes provider defaults through the shared provider settings shape' do
     settings = described_class.default_settings
     instance = settings.dig(:instances, :default)
